@@ -14,7 +14,7 @@ import re
 import stat
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -28,6 +28,8 @@ except ImportError:  # non-POSIX hosts: omit optional ledger telemetry
 
 THRESHOLD_BYTES = 10 * 1024
 FULL_SENDS = 2
+LIVE_THRESHOLD_BYTES = 16 * 1024
+BATCH_MAX_WAIT = 4
 PLACEHOLDER_EXCERPT_BYTES = 1024
 RECALL_MAX_BYTES = 16 * 1024
 RECALL_MAX_LINES = 400
@@ -376,10 +378,23 @@ def _prior_assistant_counts(messages: list[Mapping[str, Any]]) -> list[int]:
     return counts
 
 
+@dataclass
+class Batch:
+    # One route in one session, guarded by the plugin's lock.
+    requests: dict[str, int] = field(default_factory=dict)
+    full_sends: dict[str, int] = field(default_factory=dict)
+    cutovers: dict[str, int] = field(default_factory=dict)
+    waiting_since: int | None = None
+    cache_reported: bool = False
+
+
 def project_messages(
     messages: Iterable[Mapping[str, Any]],
     runtime_root: Path,
     sent_counts: dict[str, int] | None = None,
+    *,
+    batch: Batch | None = None,
+    request_id: str = "",
 ) -> list[dict[str, Any]]:
     """Request-time projection. Does not mutate the caller's list or stored history."""
     source = [_clone_message(m) for m in messages]
@@ -391,19 +406,48 @@ def project_messages(
     # Retain the initial count even after earlier occurrences update counts.
     request_previous_sends: dict[str, int] = {}
 
+    eligible = []
     for index, message in enumerate(source):
         if not is_pure_text_tool_result(message):
             continue
         try:
             observation = create_observation(message, runtime_root)
-            if observation is None:
+            if observation is None or (batch is not None and observation.bytes < LIVE_THRESHOLD_BYTES):
+                continue
+            if batch is not None and batch.cache_reported and observation.id not in batch.cutovers:
                 continue
             ensure_stored(observation)
+            eligible.append((index, observation))
+        except Exception:
+            continue
+
+    if batch is not None:
+        new_request = request_id not in batch.requests
+        request_index = batch.requests.setdefault(request_id, len(batch.requests) + 1)
+        if new_request and not batch.cache_reported:
+            staged = {obs.id for _, obs in eligible} - batch.cutovers.keys()
+            ready = {key for key in staged if batch.full_sends.get(key, 0) >= FULL_SENDS}
+            if ready:
+                if batch.waiting_since is None:
+                    batch.waiting_since = request_index
+                if ready == staged or request_index - batch.waiting_since >= BATCH_MAX_WAIT:
+                    batch.cutovers.update(dict.fromkeys(ready, request_index))
+                    batch.waiting_since = None
+            else:
+                batch.waiting_since = None
+            for key in staged - batch.cutovers.keys():
+                batch.full_sends[key] = min(FULL_SENDS, batch.full_sends.get(key, 0) + 1)
+
+    for index, observation in eligible:
+        message = source[index]
+        try:
             send_key = f"{runtime_root}\0{observation.id}"
             previous_sends = request_previous_sends.setdefault(
                 send_key, counts.get(send_key, prior[index])
             )
-            if previous_sends < FULL_SENDS:
+            packed = (previous_sends >= FULL_SENDS if batch is None
+                      else batch.cutovers.get(observation.id, request_index + 1) <= request_index)
+            if not packed:
                 append_ledger(
                     runtime_root,
                     {
@@ -542,7 +586,10 @@ def recall(runtime_root: Path, obs_id: str, offset: int = 0) -> str:
     return response
 
 
-def project_request(request: Mapping[str, Any], runtime_root: Path, sent_counts: dict[str, int]) -> dict[str, Any] | None:
+def project_request(
+    request: Mapping[str, Any], runtime_root: Path, sent_counts: dict[str, int] | None = None,
+    *, batch: Batch | None = None, request_id: str = "",
+) -> dict[str, Any] | None:
     """``llm_request`` middleware body: project ``messages`` in the outgoing provider kwargs.
 
     Returns ``{"request": ...}`` only when the projection changed something, so Hermes sends
@@ -551,7 +598,7 @@ def project_request(request: Mapping[str, Any], runtime_root: Path, sent_counts:
     messages = request.get("messages")
     if not isinstance(messages, list) or not messages:
         return None
-    projected = project_messages(messages, runtime_root, sent_counts)
+    projected = project_messages(messages, runtime_root, sent_counts, batch=batch, request_id=request_id)
     if projected == messages:
         return None
     return {"request": {**request, "messages": projected}, "source": "sol-pi", "reason": "observation-pack"}

@@ -2,7 +2,7 @@
 
 A standalone Hermes plugin that ports two mechanisms from [NVlabs/SoL-Pi](https://github.com/NVlabs/SoL-Pi) to Hermes.
 
-- **ObservationPack.** A tool result over 10 KiB is sent to the model in full twice. On later provider requests it is replaced by a short placeholder: an id plus a 1 KiB excerpt. The model reads it back with `obs_recall` (up to 16 KiB or 400 lines per call, continuing from `next_offset`). Only the outgoing request is changed. Stored history keeps the full result.
+- **ObservationPack.** Eligible tool results are sent to the model in full before a batch replaces them with short placeholders: an id plus a 1 KiB excerpt. The model reads it back with `obs_recall` (up to 16 KiB or 400 lines per call, continuing from `next_offset`). Only the outgoing request is changed. Stored history keeps the full result.
 - **Action Fusion.** `sol_pi_write` and `sol_pi_patch` run Hermes' own `write_file` / `patch` and, when the call carries `then_run`, run one follow-up command through Hermes' `terminal` tool. The edit and the check then cost one model turn instead of two.
 
 ## Measured against plain Hermes
@@ -16,7 +16,26 @@ hermes plugins install kvnloo/sol-pi-hermes
 hermes plugins enable sol-pi
 ```
 
-Both mechanisms are **off** until you turn them on, as in SoL-Pi. Write `sol-pi.json` in your Hermes home (the active profile's home):
+Both mechanisms are **off** until you turn them on, as in SoL-Pi.
+
+With `observationPack` enabled, live projection is limited to literal loopback
+endpoints and successful text results of at least 16 KiB. Other routes keep
+full results. No policy keys changed. The standalone projector keeps its
+original 10 KiB gate for offline replay.
+
+The live plugin gives each staged result two full logical requests, then
+switches ready results together. If new large results keep arriving, a batch
+can wait up to four more logical requests after its first result is ready.
+Retries with the same request ID do not advance the batch. Once a route
+reports cache reads, including zero, the plugin stops adding placeholders
+on that route for the session. Existing placeholders do not revert.
+
+The ObservationPack ledger records `cache_usage` per completed execution
+with `cache_read_tokens` set to the reported Chat Completions count or `null`
+when absent or unavailable. This does not estimate cache hits from request
+bytes. `obs_recall` remains available for archived results.
+
+Write `sol-pi.json` in your Hermes home (the active profile's home):
 
 ```json
 { "version": 1, "observationPack": true, "actionFusion": true }
