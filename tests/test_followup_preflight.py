@@ -8,6 +8,8 @@ class Context:
     def __init__(self):self.tools={};self.calls=[]
     def register_tool(self,**kw):self.tools[kw['name']]=kw['handler']
     def register_middleware(self,*args):pass
+    dispatch_tool_preserves_safeguards = True
+
     def dispatch_tool(self,name,args,**kw):
         self.calls.append((name,args))
         return json.dumps({'exit_code':0} if name=='terminal' else {'success':True})

@@ -25,6 +25,8 @@ class _Ctx:
     def register_middleware(self, hook, fn) -> None:
         self.middleware[hook] = fn
 
+    dispatch_tool_preserves_safeguards = True
+
     def dispatch_tool(self, name, payload, **context):
         self.dispatched.append((name, payload, context))
         return '{"success": true}'

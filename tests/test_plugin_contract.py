@@ -49,6 +49,11 @@ def manifest_contract() -> dict[str, object]:
 
 
 class RecordingContext:
+    dispatch_tool_preserves_safeguards = True
+
+    def dispatch_tool(self, name, payload, **scope):
+        raise AssertionError("Unexpected nested dispatch")
+
     def __init__(self) -> None:
         self.tools: dict[str, tuple[dict, object, str]] = {}
         self.hooks: list[str] = []

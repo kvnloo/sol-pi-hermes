@@ -98,6 +98,8 @@ class MutationConfirmationTests(unittest.TestCase):
             def __init__(self): self.tools = {}; self.calls = []
             def register_tool(self, **kw): self.tools[kw['name']] = kw['handler']
             def register_middleware(self, *args): pass
+            dispatch_tool_preserves_safeguards = True
+
             def dispatch_tool(self, name, args, **kw): self.calls.append(name); return 'null'
         for name, expected in [('sol_pi_write','write_file'), ('sol_pi_patch','patch')]:
             ctx = Context(); register(ctx, SolPiConfig(action_fusion=True))
@@ -110,6 +112,8 @@ class MutationConfirmationTests(unittest.TestCase):
             def __init__(self): self.tools = {}; self.calls = []
             def register_tool(self, **kw): self.tools[kw['name']] = kw['handler']
             def register_middleware(self, *args): pass
+            dispatch_tool_preserves_safeguards = True
+
             def dispatch_tool(self, name, args, **kw):
                 self.calls.append((name, args, kw))
                 return '{"success": true}' if name == 'patch' else '{"exit_code": 0}'
