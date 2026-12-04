@@ -132,7 +132,15 @@ def register(ctx: Any, config: SolPiConfig | None = None) -> None:
         )
 
     ctx.register_tool(name="obs_recall", toolset="sol-pi", schema=OBS_RECALL_SCHEMA, handler=obs_recall)
-    if cfg.action_fusion:
+    if cfg.action_fusion and (
+        not callable(getattr(ctx, "dispatch_tool", None))
+        or getattr(ctx, "dispatch_tool_preserves_safeguards", None) is not True
+    ):
+        logger.warning(
+            "Action Fusion disabled: host must provide dispatch_tool and attest that nested dispatch "
+            "preserves safeguards (approvals, file checkpoints, and pre_tool_call guards)."
+        )
+    elif cfg.action_fusion:
         ctx.register_tool(name="sol_pi_write", toolset="sol-pi", schema=WRITE_SCHEMA, handler=sol_pi_write)
         ctx.register_tool(name="sol_pi_patch", toolset="sol-pi", schema=PATCH_SCHEMA, handler=sol_pi_patch)
     ctx.register_middleware("llm_request", on_llm_request)

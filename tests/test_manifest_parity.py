@@ -14,6 +14,11 @@ def declared(key):
 
 
 class Ctx:
+    dispatch_tool_preserves_safeguards = True
+
+    def dispatch_tool(self, *args, **kwargs):
+        raise AssertionError("Unexpected nested dispatch")
+
     def __init__(self):
         self.tools, self.middleware = set(), set()
 

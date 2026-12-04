@@ -27,6 +27,8 @@ class Context:
     def register_middleware(self, *args):
         pass
 
+    dispatch_tool_preserves_safeguards = True
+
     def dispatch_tool(self, name, args, **kwargs):
         self.calls.append((name, args, kwargs))
         return json.dumps({'exit_code': 0} if name == 'terminal' else {'success': True, 'path': '/remote/result'})

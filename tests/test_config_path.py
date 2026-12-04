@@ -12,6 +12,11 @@ from sol_pi_hermes.plugin import register
 
 
 class Ctx:
+    dispatch_tool_preserves_safeguards = True
+
+    def dispatch_tool(self, *args, **kwargs):
+        raise AssertionError("Unexpected nested dispatch")
+
     def __init__(self):
         self.tools = {}
 
