@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from sol_pi_hermes.config import SolPiConfig
-from sol_pi_hermes.observation_pack import FULL_SENDS, THRESHOLD_BYTES
+from sol_pi_hermes.observation_pack import FULL_SENDS, LIVE_THRESHOLD_BYTES
 from sol_pi_hermes import plugin
 
 
@@ -33,7 +33,7 @@ class _Ctx:
 
 
 def _request() -> dict:
-    body = "Z\n" * (THRESHOLD_BYTES // 2 + 40)
+    body = "Z\n" * (LIVE_THRESHOLD_BYTES // 2 + 40)
     return {"messages": [{"role": "tool", "name": "terminal", "tool_call_id": "t", "content": body}]}
 
 
@@ -57,8 +57,8 @@ class PluginHandlerTests(unittest.TestCase):
             off, _ = self._register(tmp, observation_pack=False)
             on, _ = self._register(tmp, observation_pack=True)
             req = _request()
-            outs_off = [off.middleware["llm_request"](req, session_id="s") for _ in range(FULL_SENDS + 1)]
-            outs_on = [on.middleware["llm_request"](req, session_id="s") for _ in range(FULL_SENDS + 1)]
+            outs_off = [off.middleware["llm_request"](req, session_id="s", api_request_id=str(i), provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions') for i in range(FULL_SENDS + 1)]
+            outs_on = [on.middleware["llm_request"](req, session_id="s", api_request_id=str(i), provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions') for i in range(FULL_SENDS + 1)]
             self.assertEqual(outs_off, [None] * (FULL_SENDS + 1))
             self.assertIsNotNone(outs_on[-1])
             self.assertIsNone(on.middleware["llm_request"]("not-a-dict", session_id="s"))
@@ -67,8 +67,8 @@ class PluginHandlerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ctx, calls = self._register(tmp, observation_pack=True)
             req = _request()
-            for _ in range(FULL_SENDS + 1):
-                out = ctx.middleware["llm_request"](req, session_id="s")
+            for i in range(FULL_SENDS + 1):
+                out = ctx.middleware["llm_request"](req, session_id="s", api_request_id=str(i), provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions')
             obs_id = out["request"]["messages"][0]["content"].split("id: ", 1)[1].split("\n", 1)[0]
             recall = ctx.tools["obs_recall"]
             first = json.loads(recall({"id": obs_id}, session_id="s"))

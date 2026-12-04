@@ -13,3 +13,4 @@ provides_tools:
   - sol_pi_patch
 provides_middleware:
   - llm_request
+  - llm_execution

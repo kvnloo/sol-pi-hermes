@@ -63,20 +63,21 @@ class RichTextPreservationTests(unittest.TestCase):
 
 class RegisteredMiddlewareTests(unittest.TestCase):
     def test_llm_request_handler_packs_plain_but_keeps_rich(self):
-        rich = {'role': 'tool', 'content': [{'type': 'text', 'text': 'y' * 16000, 'citations': [1]}]}
-        plain = {'role': 'tool', 'content': 'x' * 16000}
+        rich = {'role': 'tool', 'content': [{'type': 'text', 'text': 'y' * 17000, 'citations': [1]}]}
+        plain = {'role': 'tool', 'content': 'x' * 17000}
+        route = dict(provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions')
         with tempfile.TemporaryDirectory() as tmp, \
                 patch('sol_pi_hermes.config._hermes_home', return_value=Path(tmp)):
             ctx = MagicMock()
             register(ctx, SolPiConfig(observation_pack=True))
-            handler = ctx.register_middleware.call_args.args[1]
-            for _ in range(2):  # positive control: plain result packs on the third send
-                self.assertIsNone(handler(request={'messages': [plain]}, session_id='plain'))
-            packed = handler(request={'messages': [plain]}, session_id='plain')
+            handler = dict(call.args for call in ctx.register_middleware.call_args_list)['llm_request']
+            for i in range(2):  # positive control: plain result packs on the third send
+                self.assertIsNone(handler(request={'messages': [plain]}, session_id='plain', api_request_id=str(i), **route))
+            packed = handler(request={'messages': [plain]}, session_id='plain', api_request_id='2', **route)
             self.assertIn('[large tool result replaced', packed['request']['messages'][0]['content'])
             from sol_pi_hermes.observation_pack import runtime_root_for_session
             self.assertTrue(runtime_root_for_session('plain', Path(tmp)).is_dir())
             before = sorted(Path(tmp).rglob('*'))
-            for _ in range(3):
-                self.assertIsNone(handler(request={'messages': [rich]}, session_id='rich'))
+            for i in range(3):
+                self.assertIsNone(handler(request={'messages': [rich]}, session_id='rich', api_request_id=str(i), **route))
             self.assertEqual(sorted(Path(tmp).rglob('*')), before)

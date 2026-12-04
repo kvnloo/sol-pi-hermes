@@ -100,7 +100,7 @@ class PluginContractTests(unittest.TestCase):
         advertised = set(manifest["provides_tools"])
         self.assertEqual(advertised, {"obs_recall", "sol_pi_write", "sol_pi_patch"})
         self.assertEqual(len(advertised), len(manifest["provides_tools"]))
-        self.assertEqual(set(manifest["provides_middleware"]), {"llm_request"})
+        self.assertEqual(set(manifest["provides_middleware"]), {"llm_request", "llm_execution"})
         for config, expected_tools in (
             (SolPiConfig(), {"obs_recall"}),
             (SolPiConfig(observation_pack=True), {"obs_recall"}),
@@ -209,10 +209,10 @@ class PluginContractTests(unittest.TestCase):
             patch("sol_pi_hermes.plugin.runtime_root_for_session", return_value=ROOT),
             patch("sol_pi_hermes.plugin.project_request", return_value=projected) as project,
         ):
-            self.assertIsNone(disabled.middleware["llm_request"](request=request, session_id="case"))
+            self.assertIsNone(disabled.middleware["llm_request"](request=request, session_id="case", api_request_id="1", provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions'))
             project.assert_not_called()
             self.assertIs(
-                enabled.middleware["llm_request"](request=request, session_id="case"),
+                enabled.middleware["llm_request"](request=request, session_id="case", api_request_id="1", provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions'),
                 projected,
             )
             project.assert_called_once()

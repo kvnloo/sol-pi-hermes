@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
+from ipaddress import ip_address
 from pathlib import Path
+from threading import RLock
 from typing import Any
+from urllib.parse import urlsplit
 
 from .action_fusion import PATCH_SCHEMA, WRITE_SCHEMA, execute_mutation_then_run
 from .config import SolPiConfig, load_sol_pi_config
 from .observation_pack import (
+    Batch,
+    append_ledger,
     project_request,
     recall,
     runtime_root_for_session,
@@ -48,6 +54,31 @@ def _tool_context(kwargs: dict[str, Any]) -> dict[str, Any]:
     return {key: kwargs[key] for key in ("task_id", "session_id") if key in kwargs}
 
 
+def _loopback(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        return parsed.scheme in {"http", "https"} and ip_address(parsed.hostname or "").is_loopback
+    except ValueError:
+        return False
+
+
+def _cache_reads(response: Any, api_mode: str) -> int | None:
+    if api_mode != "chat_completions":
+        return None
+
+    def field(value, name):
+        if isinstance(value, Mapping):
+            return value.get(name)
+        # The SDK tracks explicitly supplied fields, including zero.
+        if name in getattr(value, "model_fields_set", ()):
+            return getattr(value, name, None)
+        return None
+
+    usage = response.get("usage") if isinstance(response, Mapping) else getattr(response, "usage", None)
+    read = field(field(usage, "prompt_tokens_details"), "cached_tokens")
+    return read if type(read) is int and read >= 0 else None
+
+
 def register(ctx: Any, config: SolPiConfig | None = None) -> None:
     """Wire ObservationPack (llm_request middleware + obs_recall) and Action Fusion tools.
 
@@ -55,7 +86,8 @@ def register(ctx: Any, config: SolPiConfig | None = None) -> None:
     wired: EPR needs a reducer model and OCC needs an ``agent_settled`` hook Hermes doesn't have.
     """
     cfg = config or load_sol_pi_config()
-    sent_counts: dict[str, int] = {}
+    batches: dict[tuple[str, str, str, str, str], Batch] = {}
+    lock = RLock()
     roots: dict[str, Path] = {}
 
     def root_for(**kwargs: Any) -> Path:
@@ -66,12 +98,34 @@ def register(ctx: Any, config: SolPiConfig | None = None) -> None:
             roots[sid] = runtime_root_for_session(sid)
         return roots[sid]
 
-    def on_llm_request(request=None, **kwargs: Any):
+    def route(**kwargs):
+        parts = (_session_id(**kwargs), *(kwargs.get(key) for key in ("provider", "base_url", "model", "api_mode")))
+        return parts if all(isinstance(value, str) and value for value in parts) else None
+
+    def on_llm_request(request=None, api_request_id=None, **kwargs: Any):
         if not cfg.observation_pack or not isinstance(request, dict):
             return None
-        if _session_id(**kwargs) is None:
-            return None  # Preserve the full observation; do not persist it unscoped.
-        return project_request(request, root_for(**kwargs), sent_counts)
+        key = route(**kwargs)
+        if key is None or not isinstance(api_request_id, str) or not api_request_id or not _loopback(key[2]):
+            return None
+        with lock:
+            return project_request(request, root_for(**kwargs), batch=batches.setdefault(key, Batch()),
+                                   request_id=api_request_id)
+
+    def on_llm_execution(next_call, **kwargs):
+        response = next_call()
+        if not cfg.observation_pack or response is None or _session_id(**kwargs) is None:
+            return response
+        read = _cache_reads(response, kwargs.get("api_mode"))
+        key = route(**kwargs)
+        with lock:
+            if read is not None and key in batches:
+                batches[key].cache_reported = True
+            try:
+                append_ledger(root_for(**kwargs), {"event": "cache_usage", "cache_read_tokens": read})
+            except OSError:
+                pass
+        return response
 
     def obs_recall(args: dict, **kwargs: Any) -> str:
         if _session_id(**kwargs) is None:
@@ -144,3 +198,4 @@ def register(ctx: Any, config: SolPiConfig | None = None) -> None:
         ctx.register_tool(name="sol_pi_write", toolset="sol-pi", schema=WRITE_SCHEMA, handler=sol_pi_write)
         ctx.register_tool(name="sol_pi_patch", toolset="sol-pi", schema=PATCH_SCHEMA, handler=sol_pi_patch)
     ctx.register_middleware("llm_request", on_llm_request)
+    ctx.register_middleware("llm_execution", on_llm_execution)

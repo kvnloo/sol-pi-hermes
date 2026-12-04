@@ -347,7 +347,7 @@ class RegisterTests(unittest.TestCase):
         self.assertIn("obs_recall", names)
         ctx.register_hook.assert_not_called()
         kinds = [c.args[0] for c in ctx.register_middleware.call_args_list]
-        self.assertEqual(kinds, ["llm_request"])
+        self.assertEqual(kinds, ["llm_request", "llm_execution"])
 
 
 if __name__ == "__main__":

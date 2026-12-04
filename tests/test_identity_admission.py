@@ -30,7 +30,7 @@ class IdentityAdmissionTests(unittest.TestCase):
                           {'session_id': 7}, {'session_id': [], 'task_id': False}):
                 with self.subTest(scope=scope):
                     for _ in range(4):
-                        self.assertIsNone(ctx.middleware['llm_request'](request=request, **scope))
+                        self.assertIsNone(ctx.middleware['llm_request'](request=request, api_request_id="1", provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions', **scope))
             root.assert_not_called()
         self.assertEqual(request, original)
 
@@ -56,8 +56,8 @@ class IdentityAdmissionTests(unittest.TestCase):
         request = {'messages': [{'role': 'tool', 'content': 'small'}]}
         with patch('sol_pi_hermes.plugin.project_request', return_value=None), \
              patch('sol_pi_hermes.plugin.runtime_root_for_session', return_value=Path('/unused')) as root:
-            ctx.middleware['llm_request'](request=request, session_id='session', task_id='task')
+            ctx.middleware['llm_request'](request=request, session_id='session', task_id='task', api_request_id='1', provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions')
             root.assert_called_once_with('session')
             root.reset_mock()
-            ctx.middleware['llm_request'](request=request, session_id='', task_id='task')
+            ctx.middleware['llm_request'](request=request, session_id='', task_id='task', api_request_id='1', provider='custom', base_url='http://127.0.0.1:8000/v1', model='fixture', api_mode='chat_completions')
             root.assert_called_once_with('task')
